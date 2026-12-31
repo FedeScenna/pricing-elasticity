@@ -39,16 +39,3 @@ def _ar1(rng: np.random.Generator, shape: tuple[int, ...], n_periods: int, rho: 
     for t in range(1, n_periods):
         out[..., t] = rho * out[..., t - 1] + eps[..., t]
     return out
-
-
-def _elasticity_frame(matrix: np.ndarray, products: list[str], wrt: list[str], value_name: str) -> pd.DataFrame:
-    """Long frame from a ``(n_products, n_wrt)`` elasticity matrix; own = same label."""
-    frame = pd.DataFrame(
-        {
-            "product": np.repeat(products, len(wrt)),
-            "with_respect_to": np.tile(wrt, len(products)),
-            value_name: np.asarray(matrix, dtype=float).ravel(),
-        }
-    )
-    frame.insert(2, "kind", np.where(frame["product"] == frame["with_respect_to"], "own", "cross"))
-    return frame

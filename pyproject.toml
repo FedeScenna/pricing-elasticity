@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "pricing-elasticity"
 version = "0.2.0"
-description = "Bayesian price elasticity of demand estimation with PyMC: log-log, AIDS and BLP."
+description = "Bayesian price elasticity of demand estimation with PyMC, price recommendations and data-quality checks."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -16,11 +16,10 @@ dependencies = [
     "arviz>=0.17",
     "numpy>=1.24",
     "pandas>=2.0",
-    "scipy>=1.10",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "scipy>=1.10"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pricing_elasticity"]

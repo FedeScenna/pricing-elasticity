@@ -14,8 +14,8 @@ import pymc as pm
 class DemandModel(ABC):
     """Base class: build a PyMC model from a DataFrame, sample it, summarise elasticities.
 
-    Subclasses define ``DEFAULT_PRIORS``, implement :meth:`build_model` and
-    :meth:`elasticities`, and may override :meth:`_default_initvals`.
+    Subclasses define ``DEFAULT_PRIORS`` and implement :meth:`build_model` and
+    :meth:`elasticities`.
 
     Attributes
     ----------
@@ -29,7 +29,6 @@ class DemandModel(ABC):
 
     DEFAULT_PRIORS: ClassVar[dict[str, float]] = {}
     default_target_accept: ClassVar[float] = 0.9
-    default_sample_kwargs: ClassVar[dict] = {}
     summary_var_names: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, priors: Mapping[str, float] | None = None) -> None:
@@ -52,10 +51,6 @@ class DemandModel(ABC):
         hdi_low, hdi_high, prob_elastic, prob_substitute``.
         """
 
-    def _default_initvals(self) -> dict | None:
-        """Starting values for the sampler, available after :meth:`build_model`."""
-        return None
-
     def fit(
         self,
         df: pd.DataFrame,
@@ -71,13 +66,11 @@ class DemandModel(ABC):
         """Build the model from ``df`` and sample it with ``pm.sample``.
 
         ``target_accept`` defaults to the class's ``default_target_accept``.
-        ``initvals`` are merged over the model's own defaults. Extra keyword
-        arguments go to ``pm.sample`` (e.g. ``nuts_sampler="nutpie"``,
-        ``progressbar=False``) and override ``default_sample_kwargs``.
+        ``initvals`` and extra keyword arguments go to ``pm.sample`` (e.g.
+        ``nuts_sampler="nutpie"``, ``progressbar=False``).
         Returns ``self``.
         """
         model = self.build_model(df)
-        init = {**(self._default_initvals() or {}), **(initvals or {})} or None
         with model:
             self.idata_ = pm.sample(
                 draws=draws,
@@ -85,8 +78,8 @@ class DemandModel(ABC):
                 chains=chains,
                 target_accept=target_accept or self.default_target_accept,
                 random_seed=random_seed,
-                initvals=init,
-                **{**self.default_sample_kwargs, **sample_kwargs},
+                initvals=initvals,
+                **sample_kwargs,
             )
         return self
 

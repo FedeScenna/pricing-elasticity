@@ -49,25 +49,3 @@ def competitor_price_columns(df: pd.DataFrame) -> list[str]:
     """Columns named ``competitor_<k>_price``, sorted by ``k``."""
     matches = [(int(m.group(1)), col) for col in df.columns if (m := COMPETITOR_PRICE_PATTERN.match(str(col)))]
     return [col for _, col in sorted(matches)]
-
-
-def blp_instruments(df: pd.DataFrame, market_col: str, firm_col: str, x_cols: Iterable[str]) -> pd.DataFrame:
-    """Classic BLP instruments built from exogenous characteristics.
-
-    For each characteristic ``x`` returns two columns:
-
-    - ``blp_<x>_same_firm``: sum of ``x`` over the *other* products of the same
-      firm in the market.
-    - ``blp_<x>_rivals``: sum of ``x`` over products of rival firms in the market.
-
-    Both shift a product's markup (via how crowded its neighbourhood is) but
-    are assumed uncorrelated with its unobserved quality ``xi``. Products from
-    single-product firms get 0 in the ``same_firm`` column.
-    """
-    out = pd.DataFrame(index=df.index)
-    for x in x_cols:
-        market_sum = df.groupby(market_col)[x].transform("sum")
-        firm_sum = df.groupby([market_col, firm_col])[x].transform("sum")
-        out[f"blp_{x}_same_firm"] = firm_sum - df[x]
-        out[f"blp_{x}_rivals"] = market_sum - firm_sum
-    return out

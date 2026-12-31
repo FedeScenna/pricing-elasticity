@@ -28,13 +28,6 @@ def _posterior_samples(idata, var_name: str) -> np.ndarray:
     return da.stack(sample=("chain", "draw")).transpose("sample", ...).to_numpy()
 
 
-def _thin_index(n_samples: int, max_draws: int | None) -> np.ndarray:
-    """Evenly spaced indices keeping at most ``max_draws`` samples."""
-    if max_draws is None or n_samples <= max_draws:
-        return np.arange(n_samples)
-    return np.linspace(0, n_samples - 1, max_draws).round().astype(int)
-
-
 def _matrix_labels(products: Sequence[str], with_respect_to: Sequence[str]) -> tuple[np.ndarray, np.ndarray]:
     """Row labels matching a C-order flattened ``(products, with_respect_to)`` matrix."""
     products = np.asarray(products, dtype=object)
@@ -43,17 +36,17 @@ def _matrix_labels(products: Sequence[str], with_respect_to: Sequence[str]) -> t
 
 
 def _summarize_draws(
-    samples: np.ndarray, products: Sequence[str], with_respect_to: Sequence[str], hdi_prob: float
+    samples: np.ndarray, products: np.ndarray, with_respect_to: np.ndarray, hdi_prob: float
 ) -> pd.DataFrame:
     """Long elasticity table from posterior draws.
 
     Parameters
     ----------
     samples
-        ``(n_samples, ...)`` draws; trailing axes are flattened in C order and
-        must line up with ``products`` / ``with_respect_to`` (one label per entry).
+        ``(n_samples, n_entries)`` draws, with one label per entry in
+        ``products`` and ``with_respect_to``.
     products, with_respect_to
-        Labels per flattened entry. Rows where they are equal are ``own``.
+        Object arrays of labels per entry. Rows where they are equal are ``own``.
     hdi_prob
         Probability mass of the HDI.
 
@@ -61,14 +54,8 @@ def _summarize_draws(
     -------
     pd.DataFrame
         ``product, with_respect_to, kind, mean, sd, hdi_low, hdi_high,
-        prob_elastic, prob_substitute``. Entries with NaN draws are dropped.
+        prob_elastic, prob_substitute``.
     """
-    samples = np.asarray(samples, dtype=float).reshape(samples.shape[0], -1)
-    products = np.asarray(products, dtype=object)
-    with_respect_to = np.asarray(with_respect_to, dtype=object)
-    valid = ~np.isnan(samples).any(axis=0)
-    samples, products, with_respect_to = samples[:, valid], products[valid], with_respect_to[valid]
-
     low, high = _hdi(samples, hdi_prob)
     own = products == with_respect_to
     return pd.DataFrame(

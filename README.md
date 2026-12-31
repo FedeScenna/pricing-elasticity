@@ -3,17 +3,15 @@
 Bayesian price elasticity of demand estimation with [PyMC](https://www.pymc.io).
 
 `pricing-elasticity` estimates how demand for your products responds to your own prices and to
-competitors' prices. Every estimate comes with full posterior uncertainty. Three demand models
-share one API:
+competitors' prices, with full posterior uncertainty. It then turns those estimates into price
+recommendations.
 
-| Model | Class | Use it when you have |
-|---|---|---|
-| Log-log (constant elasticity) | `LogLogDemandModel` | Sales of your own SKUs, plus competitor prices |
-| Almost Ideal Demand System (AIDS) | `AIDSDemandModel` | Sales of **every** product in a category, yours and competitors' |
-| BLP random-coefficients logit | `BLPDemandModel` | Market shares across many markets, with product characteristics and price instruments |
-
-Each model has a matching **mock-data generator** built on the model's own equations, so you can
-check that the model recovers known elasticities before you use it on real data.
+- `LogLogDemandModel`: log-log (constant elasticity) demand, from sales of your own SKUs plus
+  optional competitor prices.
+- `data_quality()`: which SKUs have enough data to estimate an elasticity.
+- `recommend()`: raise, lower or hold the price of each SKU.
+- `generate_mock_data()`: simulated data built on the model's own equations, so you can check that
+  the model recovers known elasticities before you use it on real data.
 
 ---
 
@@ -22,11 +20,10 @@ check that the model recovers known elasticities before you use it on real data.
 - [Installation](#installation)
 - [Quickstart](#quickstart)
 - [Common API](#common-api)
-- [Models](#models)
-  - [Log-log](#log-log-demand-model)
-  - [AIDS](#aids-almost-ideal-demand-system)
-  - [BLP](#blp-random-coefficients-logit)
-- [Mock data generators](#mock-data-generators)
+- [Log-log demand model](#log-log-demand-model)
+- [Data quality check](#data-quality-check)
+- [Price recommendations](#price-recommendations)
+- [Mock data generator](#mock-data-generator)
 - [Interpreting the output](#interpreting-the-output)
 - [Diagnostics and tips](#diagnostics-and-tips)
 - [Project structure](#project-structure)
@@ -56,7 +53,7 @@ Then install the package in editable mode from the repository root:
 pip install -e .
 ```
 
-**Requirements:** Python ≥ 3.10, `pymc>=5.16`, `arviz`, `numpy`, `pandas`, `scipy`.
+**Requirements:** Python ≥ 3.10, `pymc>=5.16`, `arviz`, `numpy`, `pandas`.
 
 > **Windows note:** PyMC samples chains in subprocesses, so scripts that call `.fit()` must put
 > their code under `if __name__ == "__main__":` (see [examples/](examples)).
@@ -83,10 +80,10 @@ print(estimates[["product", "with_respect_to", "mean", "hdi_low", "hdi_high", "t
 
 ## Common API
 
-All models subclass `DemandModel`:
+`LogLogDemandModel` subclasses `DemandModel`, the base class to extend with other models:
 
 ```python
-model = SomeDemandModel(**options, priors={...})   # priors override the class DEFAULT_PRIORS
+model = LogLogDemandModel(**options, priors={...})   # priors override the class DEFAULT_PRIORS
 model.build_model(df)        # -> pm.Model, without sampling
 model.fit(df, draws=1000, tune=1000, chains=4, target_accept=None, random_seed=None,
           initvals=None, **sample_kwargs)          # -> self; extra kwargs go to pm.sample
@@ -97,7 +94,7 @@ model.model_                 # the PyMC model
 model.idata_                 # arviz InferenceData with the posterior
 ```
 
-`elasticities()` returns the same long-format table for every model:
+`elasticities()` returns a long-format table:
 
 | Column | Meaning |
 |---|---|
@@ -113,9 +110,7 @@ To see every option and prior, check `Model.DEFAULT_PRIORS` and the class docstr
 
 ---
 
-## Models
-
-### Log-log demand model
+## Log-log demand model
 
 **Data:** a long panel with one row per SKU and period.
 
@@ -153,127 +148,75 @@ The function API from version 0.1 still works: `build_log_log_model`, `fit_log_l
 
 ---
 
-### AIDS (Almost Ideal Demand System)
+## Data quality check
 
-AIDS (Deaton & Muellbauer, 1980) models how a category budget is split across products. It
-captures own and cross effects among **all** products in the system, and it satisfies the
-constraints of consumer theory.
-
-**Data:** one row per product and period. Every product must appear in every period with
-price > 0 and quantity > 0.
-
-| Column | Description |
-|---|---|
-| `date` | Period |
-| `sku` | Product (own SKUs and competitors) |
-| `price` | Price, > 0 |
-| `quantity` | Units sold, > 0 |
-
-**Model:** with expenditure `X = Σ p·q` and budget shares `w = p·q / X`,
-
-```
-w[i,t] = alpha_i + sum_j gamma_ij log p[j,t] + beta_i log(X[t] / P[t]) + eps[i,t]
-```
-
-- **Theory restrictions are built in:**
-  - Adding-up: one equation is dropped and its parameters are recovered from the others.
-  - Homogeneity: prices enter relative to a reference product.
-  - Symmetry: `gamma` is symmetric.
-- **Price index `P`:**
-  - `price_index="stone"` (LA-AIDS, the default): `log P = Σ w_k log p_k`, using observed shares.
-  - `price_index="translog"` (full AIDS): `log P = α₀ + Σ α_k log p_k + ½ ΣΣ γ_kj log p_k log p_j`,
-    with α₀ fixed (`alpha0=0.0`).
-- **Errors:** share errors are correlated across equations, with an LKJ prior on the correlations.
-
-**Elasticities** are evaluated at the sample-mean shares:
+`data_quality()` tells you, before fitting, which SKUs have enough information to estimate an
+elasticity. It accepts raw panels, including zero and missing quantities.
 
 ```python
-aids.elasticities(kind="marshallian")   # uncompensated (default)
-aids.elasticities(kind="hicksian")      # compensated (utility held constant)
-aids.expenditure_elasticities()         # 1 + beta_i / w_i
+from pricing_elasticity import data_quality
+
+report = data_quality(df, promo_col="promo")
+report.products                  # one row per SKU: score, estimable, issues, ...
+report.score                     # revenue-weighted score, 0-100
+report.estimable_revenue_share   # share of revenue from SKUs that pass every check
 ```
 
-**Main options:** `period_col`, `product_col`, `price_col`, `quantity_col`, `price_index`,
-`alpha0`, `priors`.
-
----
-
-### BLP (random-coefficients logit)
-
-BLP (Berry, Levinsohn & Pakes, 1995) models discrete choice across many markets. Consumers differ
-in their price sensitivity and their tastes for characteristics. This gives realistic substitution
-patterns: products with similar characteristics substitute more for each other. It also handles
-**endogenous prices**, i.e. prices that respond to unobserved demand shocks.
-
-**Data:** one row per market and product.
-
-| Column | Description |
-|---|---|
-| `market` | Market identifier (store-week, region, ...) |
-| `product` | Product identifier |
-| `price` | Price |
-| `share` | Market share in (0, 1). Alternatively pass `quantity_col` and `market_size_col` |
-| `x_cols` | Exogenous product characteristics |
-| `instrument_cols` | Excluded instruments for price (cost shifters, BLP instruments); at least one |
-
-Inside shares must sum to less than 1 in each market; the rest is the outside good. Markets may
-contain different sets of products.
-
-**Model:**
-
-```
-u[i,j,t]   = delta[j,t] + sum_k sigma_k * nu[i,k] * x_rc[j,t,k] + eps[i,j,t]
-delta[j,t] = x[j,t] @ beta + price_coef * p[j,t] + xi[j,t]
-```
-
-**Bayesian estimation:**
-
-- **Price equation:** `p ~ Normal(Z @ pi, sigma_eta)`, where `Z` contains the characteristics and
-  instruments.
-- **Mean utilities:** `delta` is estimated as a latent parameter with
-  `(xi, eta) ~ bivariate normal, corr = rho`. This control-function / Bayesian-IV structure
-  corrects for price endogeneity.
-- **Shares:** observed `log(s_j / s_0)` is compared with simulated shares, averaged over fixed
-  scrambled-Halton consumer draws, using a small fixed `share_tolerance`. The tolerance plays the
-  role of the contraction-mapping tolerance in classical BLP.
-- With `random_coef_cols=[]` the model reduces to the plain logit with Bayesian IV.
-
-**Elasticities** are computed from simulated consumers for each market, then averaged across
-markets. Pass `market=` to get a single market.
-
-```python
-blp.elasticities()                 # averaged over markets
-blp.elasticities(market=12)        # one market
-```
-
-**Instruments helper:** the classic BLP instruments, i.e. sums of characteristics of the same
-firm's other products and of rival firms' products:
-
-```python
-from pricing_elasticity import blp_instruments
-df = df.join(blp_instruments(df, market_col="market", firm_col="firm", x_cols=["x1", "x2"]))
-```
-
-**Main options:** `market_col`, `product_col`, `price_col`, `share_col` (or `quantity_col` +
-`market_size_col`), `x_cols`, `random_coef_cols` (may include `"const"` and the price column),
-`instrument_cols`, `n_draws=200`, `draws_seed`, `share_tolerance=0.01`, `priors`.
-
----
-
-## Mock data generators
-
-| Function | Simulates | Notable options |
+| Check | Default threshold | Failing it means |
 |---|---|---|
-| `generate_mock_data` | Log-log demand for SKUs with competitor prices, promos, seasonality | `n_skus`, `n_competitors`, `n_periods`, `price_correlation`, `promo_lift` |
-| `generate_aids_data` | One AIDS category with own SKUs plus competitors | `n_skus`, `n_competitors`, `price_index`, `substitution`, `share_noise` |
-| `generate_blp_data` | BLP markets with endogenous prices and instruments | `n_skus`, `n_competitors`, `n_markets`, `random_coef_sd`, `endogeneity`, `availability` |
+| Periods with sales | `min_periods=26` | Short history |
+| Distinct regular prices | `min_prices=3` | Few price changes |
+| Spread of the log price, promotions aside | `min_price_sd=0.02` | Little price variation |
+| Share of periods on promotion | `max_promo_share=0.5` | Mostly on promotion |
+| Share of periods without sales | `max_no_sales_share=0.2` | Possible stock-outs or a discontinued product |
 
-All three return `MockData(data, elasticities, params)`:
+The thresholds are rules of thumb and can all be changed. The log-log model needs positive
+quantities, so drop periods without sales before fitting.
 
-- `data`: a DataFrame ready to pass to the matching model.
+---
+
+## Price recommendations
+
+`recommend()` turns a fitted `LogLogDemandModel` into a price action per SKU, using the full
+posterior of the own-price elasticity:
+
+```python
+from pricing_elasticity import recommend
+
+actions = recommend(model, df, unit_costs={"SKU_001": 4.2, "SKU_002": 11.0}, promo_col="promo")
+print(actions[["sku", "action", "change", "new_price", "gain", "gain_low", "gain_high", "confidence"]])
+```
+
+- **Guardrail:** only the relative changes in `changes` (default ±5%, ±10%, ±15%) are considered.
+- **Confidence:** a change must have at least `min_confidence` (default 80%) probability of
+  improving profit. Of those, the one with the largest expected gain wins; otherwise the action is
+  `hold`.
+- **Amounts** are per period of `df` (per week for weekly data). They start from the latest regular
+  price and the mean units of the last `baseline_periods=8` periods, converted to that price.
+- **Periods without sales** count as zero, whether their rows are present or dropped. A SKU with no
+  sales in the baseline periods is held. The last date in `df` is taken as today.
+- `df` needs one row per SKU and period, with returns already netted out or removed.
+- Use `objective="revenue"` when you have no unit costs.
+- `extrapolates=True` flags a new price outside the range observed for that SKU.
+
+With constant elasticity, inelastic products (elasticity above −1) always look better at a higher
+price, so they reach the largest allowed increase. Treat it as a step to test, not as the optimal
+price. Competitor reactions and substitution between your own SKUs are not modelled.
+
+---
+
+## Mock data generator
+
+`generate_mock_data()` simulates log-log demand for SKUs with competitor prices, promotions and
+seasonality. Notable options: `n_skus`, `n_competitors`, `n_periods`, `price_correlation`,
+`promo_lift`.
+
+It returns `MockData(data, elasticities, params)`:
+
+- `data`: a DataFrame ready to pass to the model.
 - `elasticities`: the true elasticities, in the same format as `model.elasticities()`, with a
   `true_elasticity` column.
-- `params`: all other true parameters (coefficients, base prices, `xi`, ...).
+- `params`: all other true parameters (base prices and demand, promotion lift, seasonality, ...).
 
 ---
 
@@ -285,9 +228,6 @@ All three return `MockData(data, elasticities, params)`:
   product's demand by about 0.4%. The products are substitutes (`prob_substitute`).
 - **Intervals:** the HDI columns give the range of plausible values. Wide intervals usually mean
   there is too little price variation in the data.
-- **AIDS** gives *Marshallian* elasticities, which include the income effect of a price change.
-  *Hicksian* elasticities hold utility constant and are the ones to use for pure substitution
-  analysis.
 
 ---
 
@@ -297,14 +237,10 @@ All three return `MockData(data, elasticities, params)`:
   Look for divergence warnings from PyMC.
 - For a quicker sampler, use `model.fit(df, nuts_sampler="nutpie")`. This needs
   `conda install -c conda-forge nutpie`.
-- **BLP posteriors are tight and correlated**, because mean utilities are pinned by the shares.
-  - The model starts every chain at the logit share inversion (`init="adapt_diag"`) and uses
-    `target_accept=0.95`.
-  - If sampling is slow or diverges, raise `share_tolerance` (e.g. 0.05) or try `nutpie`.
-  - Keep prices and characteristics roughly on unit scale, since the default priors assume this.
 - **Log-log:** scale continuous controls before passing them, and include promotions as a
   control. Otherwise their volume lift is attributed to the price discount.
-- **AIDS** needs a balanced panel. Drop products or periods with gaps first.
+- **No C compiler?** Setting the environment variable `PYTENSOR_FLAGS=mode=NUMBA` before importing the
+  package is much faster than the pure-Python fallback.
 
 ---
 
@@ -313,20 +249,18 @@ All three return `MockData(data, elasticities, params)`:
 ```
 src/pricing_elasticity/
 ├── __init__.py            # public API
-├── features.py            # fourier_features, competitor_price_columns, blp_instruments
-├── _demand_math.py        # NumPy elasticity/share formulas shared by models and generators
+├── features.py            # fourier_features, competitor_price_columns
+├── _panel.py              # input cleaning shared by the two functions below
+├── quality.py             # data_quality
+├── recommendation.py      # recommend
 ├── data/
 │   ├── _common.py         # MockData, helpers
-│   ├── loglog.py          # generate_mock_data
-│   ├── aids.py            # generate_aids_data
-│   └── blp.py             # generate_blp_data
+│   └── loglog.py          # generate_mock_data
 └── models/
     ├── base.py            # DemandModel base class
     ├── _summary.py        # HDI and elasticity-table helpers
-    ├── loglog.py          # LogLogDemandModel (+ function API)
-    ├── aids.py            # AIDSDemandModel
-    └── blp.py             # BLPDemandModel
-examples/                  # quickstart.py, aids_example.py, blp_example.py
+    └── loglog.py          # LogLogDemandModel (+ function API)
+examples/                  # quickstart.py
 tests/                     # pytest suite
 ```
 
@@ -334,8 +268,7 @@ tests/                     # pytest suite
 
 ## Testing
 
-Fast tests cover the generators, model construction, the theory restrictions and checks against
-NumPy:
+Fast tests cover the generator, model construction, data quality and recommendations:
 
 ```bash
 pytest -m "not slow"
@@ -347,27 +280,17 @@ The full suite also runs short MCMC fits that check parameter recovery:
 pytest
 ```
 
-Run the examples:
+Run the example:
 
 ```bash
 python examples/quickstart.py
-```
-
-```bash
-python examples/aids_example.py
-```
-
-```bash
-python examples/blp_example.py
 ```
 
 ---
 
 ## Limitations and roadmap
 
-- No `predict()` or price optimisation yet.
-- BLP: no supply side (markups, merger simulation) and no demographic interactions.
-- AIDS: one demand system per model; no control variables or demographics yet.
+- No `predict()` yet.
 - No plotting helpers yet.
 - The log-log model does not estimate cross effects *between your own SKUs*, only from competitor
   prices.
@@ -376,11 +299,6 @@ python examples/blp_example.py
 
 ## References
 
-- Deaton, A., & Muellbauer, J. (1980). An Almost Ideal Demand System. *American Economic Review*, 70(3), 312–326.
-- Berry, S., Levinsohn, J., & Pakes, A. (1995). Automobile Prices in Market Equilibrium. *Econometrica*, 63(4), 841–890.
-- Nevo, A. (2000). A Practitioner's Guide to Estimation of Random-Coefficients Logit Models of Demand. *Journal of Economics & Management Strategy*, 9(4), 513–548.
-- Jiang, R., Manchanda, P., & Rossi, P. E. (2009). Bayesian analysis of random coefficient logit models using aggregate data. *Journal of Econometrics*, 149(2), 136–148.
-- Green, R., & Alston, J. M. (1990). Elasticities in AIDS Models. *American Journal of Agricultural Economics*, 72(2), 442–445.
 - [PyMC documentation](https://www.pymc.io/projects/docs/en/stable/)
 
 ---

@@ -6,6 +6,7 @@ from pricing_elasticity import (
     build_log_log_model,
     fit_log_log_model,
     generate_mock_data,
+    recommend,
     summarize_cross_elasticities,
     summarize_elasticities,
 )
@@ -57,6 +58,13 @@ def test_fit_recovers_elasticities(mock):
     own = table[table["kind"] == "own"]
     assert np.abs(own["mean"] - own["true_elasticity"]).max() < 0.5
     assert table["hdi_low"].le(table["hdi_high"]).all()
+
+    # Revenue rises with price only for inelastic SKUs, so actions must agree with the estimates.
+    actions = recommend(model, mock.data, objective="revenue", promo_col="promo").set_index("sku")
+    estimated = own.set_index("product")["mean"].loc[actions.index]
+    assert (actions["action"] != "hold").any()
+    assert (estimated[actions["action"] == "raise"] > -1).all()
+    assert (estimated[actions["action"] == "lower"] < -1).all()
 
 
 @pytest.mark.slow

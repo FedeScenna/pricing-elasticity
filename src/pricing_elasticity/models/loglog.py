@@ -257,6 +257,11 @@ class LogLogDemandModel(DemandModel):
         self.model_ = model
         return model
 
+    def _own_elasticity_draws(self) -> pd.DataFrame:
+        """Posterior draws of the own-price elasticity, one column per SKU."""
+        self._check_fitted()
+        return pd.DataFrame(_posterior_samples(self.idata_, "elasticity"), columns=self.inputs_.skus)
+
     def elasticities(self, hdi_prob: float = 0.94) -> pd.DataFrame:
         """Own rows per SKU and cross rows per (SKU, competitor price column)."""
         self._check_fitted()
